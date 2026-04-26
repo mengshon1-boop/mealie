@@ -10,7 +10,13 @@ from mealie.core.config import get_app_settings
 from mealie.core.security.hasher import get_hasher
 from mealie.core.security.providers.auth_provider import AuthProvider
 from mealie.core.security.providers.credentials_provider import CredentialsProvider
-from mealie.core.security.providers.ldap_provider import LDAPProvider
+
+try:
+    from mealie.core.security.providers.ldap_provider import LDAPProvider, LDAP_AVAILABLE
+except ImportError:
+    LDAPProvider = None
+    LDAP_AVAILABLE = False
+
 from mealie.schema.user.auth import CredentialsRequest, CredentialsRequestForm
 
 ALGORITHM = "HS256"
@@ -23,6 +29,10 @@ def get_auth_provider(session: Session, data: CredentialsRequestForm) -> AuthPro
 
     credentials_request = CredentialsRequest(**data.__dict__)
     if settings.LDAP_ENABLED:
+        if not LDAP_AVAILABLE:
+            raise RuntimeError("LDAP is enabled but python-ldap is not installed")
+        if LDAPProvider is None:
+            raise RuntimeError("LDAP is enabled but LDAPProvider is not available")
         return LDAPProvider(session, credentials_request)
 
     return CredentialsProvider(session, credentials_request)

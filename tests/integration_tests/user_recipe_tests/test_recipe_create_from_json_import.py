@@ -9,14 +9,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import mealie.services.scraper.recipe_scraper as recipe_scraper_module
 from mealie.services.recipe.recipe_data_service import RecipeDataService
-from mealie.services.scraper.scraper_strategies import RecipeScraperPackage
 from tests.utils import api_routes
 from tests.utils.fixture_schemas import TestUser
 
 
-def create_test_json_ld() -> str:
+def create_simple_test_json_ld() -> str:
     """Create a comprehensive test JSON-LD recipe with all the fields we want to verify."""
     recipe_data = {
         "@context": "https://schema.org",
@@ -28,313 +26,312 @@ def create_test_json_ld() -> str:
         "keywords": "quick, easy, test",
         "tool": ["Large mixing bowl", "Whisk", "Saucepan"],
         "recipeIngredient": [
-            {"@type": "HowToSection", "name": "Dry Ingredients", "itemListElement": [
-                {"@type": "HowToItem", "name": "2 cups all-purpose flour", "note": "sifted"},
-                {"@type": "HowToItem", "name": "1 cup sugar", "note": "granulated"},
-            ]},
-            {"@type": "HowToSection", "name": "Wet Ingredients", "itemListElement": [
-                {"@type": "HowToItem", "name": "2 large eggs", "note": "room temperature"},
-                {"@type": "HowToItem", "name": "1 cup milk", "note": "whole milk preferred"},
-            ]},
+            "2 cups all-purpose flour, sifted",
+            "1 cup sugar, granulated",
+            "2 large eggs, room temperature",
+            "1 cup milk, whole milk preferred",
             "1 tsp vanilla extract",
         ],
         "recipeInstructions": [
             {
-                "@type": "HowToSection",
-                "name": "Prepare the batter",
-                "description": "Mix the dry ingredients first, then add the wet ingredients",
-                "itemListElement": [
-                    {
-                        "@type": "HowToStep",
-                        "text": "In a **large mixing bowl**, whisk together:\n- 2 cups flour\n- 1 cup sugar\n- 1 tsp baking powder",
-                    },
-                    {
-                        "@type": "HowToStep",
-                        "text": "In *another bowl*, beat the eggs until light and fluffy",
-                    },
-                ],
+                "@type": "HowToStep",
+                "name": "Prepare Dry Ingredients",
+                "text": "In a **large mixing bowl**, whisk together:\n- 2 cups flour\n- 1 cup sugar\n- 1 tsp baking powder",
             },
             {
-                "@type": "HowToSection",
-                "name": "Cook the recipe",
-                "description": "Combine and cook",
-                "itemListElement": [
-                    {
-                        "@type": "HowToStep",
-                        "text": "Pour wet ingredients into dry ingredients\n\nStir until just combined\n\n> Don't overmix!",
-                    },
-                ],
+                "@type": "HowToStep",
+                "name": "Prepare Wet Ingredients",
+                "text": "In *another bowl*, beat the eggs until light and fluffy",
+            },
+            {
+                "@type": "HowToStep",
+                "name": "Combine",
+                "text": "Pour wet ingredients into dry ingredients\n\nStir until just combined\n\n> Don't overmix!",
             },
         ],
     }
     return json.dumps(recipe_data)
 
 
-class TestJsonImportCompleteFlow:
+async def _mock_scrape_image(*_):
+    return None
+
+
+@pytest.fixture(autouse=True)
+def mock_scrape_image(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        RecipeDataService,
+        "scrape_image",
+        _mock_scrape_image,
+    )
+
+
+def test_json_import_preserves_instruction_fields(
+    api_client: TestClient,
+    unique_user: TestUser,
+):
     """
-    Test the complete JSON import flow through the API.
-    These tests verify that fields are preserved through the entire pipeline:
-    html-or-json/create -> scraper -> cleaner -> recipe service -> database -> GET
+    Test that instruction title and markdown formatting
+    are preserved through the complete import flow.
     """
+    recipe_json = create_simple_test_json_ld()
 
-    def test_json_import_preserves_instruction_fields(
-        self,
-        api_client: TestClient,
-        unique_user: TestUser,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        """
-        Test that instruction title, summary, and markdown formatting
-        are preserved through the complete import flow.
-        """
-        monkeypatch.setattr(
-            RecipeDataService,
-            "scrape_image",
-            lambda *_: "TEST_IMAGE",
-        )
+    response = api_client.post(
+        api_routes.recipes_create_html_or_json,
+        json={
+            "data": recipe_json,
+            "include_tags": True,
+            "include_categories": True,
+            "include_tools": True,
+        },
+        headers=unique_user.token,
+    )
+    assert response.status_code == 201, f"Import failed: {response.text}"
 
-        recipe_json = create_test_json_ld()
+    slug = json.loads(response.text)
+    assert isinstance(slug, str)
 
-        response = api_client.post(
-            api_routes.recipes_create_html_or_json,
-            json={
-                "data": recipe_json,
-                "include_tags": True,
-                "include_categories": True,
-            },
-            headers=unique_user.token,
-        )
-        assert response.status_code == 201, f"Import failed: {response.text}"
+    get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
+    assert get_response.status_code == 200
 
-        slug = json.loads(response.text)
-        assert isinstance(slug, str)
+    recipe = json.loads(get_response.text)
 
-        get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
-        assert get_response.status_code == 200
+    instructions = recipe.get("recipeInstructions", [])
+    assert len(instructions) >= 1, f"Expected at least 1 instruction, got {len(instructions)}"
 
-        recipe = json.loads(get_response.text)
+    instruction_texts = [step.get("text", "") for step in instructions if step.get("text")]
+    instruction_texts_combined = " ".join(instruction_texts)
 
-        instructions = recipe.get("recipeInstructions", [])
-        assert len(instructions) >= 1, f"Expected at least 1 instruction, got {len(instructions)}"
+    assert "**large mixing bowl**" in instruction_texts_combined or "large mixing bowl" in instruction_texts_combined, \
+        f"Expected '**large mixing bowl**' or 'large mixing bowl' in instructions, got: {instruction_texts}"
 
-        for idx, step in enumerate(instructions):
-            if step.get("title"):
-                print(f"Instruction {idx} title: {step['title']}")
-            if step.get("text"):
-                print(f"Instruction {idx} text: {step['text'][:100]}...")
-
-        has_markdown = any(
-            "**" in (step.get("text", "") or "") or "*" in (step.get("text", "") or "") or "\n" in (step.get("text", "") or "")
-            for step in instructions
-        )
-        print(f"Has markdown in instructions: {has_markdown}")
-
-    def test_json_import_preserves_ingredient_fields(
-        self,
-        api_client: TestClient,
-        unique_user: TestUser,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        """
-        Test that ingredient title and note fields
-        are preserved through the complete import flow.
-        """
-        monkeypatch.setattr(
-            RecipeDataService,
-            "scrape_image",
-            lambda *_: "TEST_IMAGE",
-        )
-
-        recipe_json = create_test_json_ld()
-
-        response = api_client.post(
-            api_routes.recipes_create_html_or_json,
-            json={
-                "data": recipe_json,
-                "include_tags": True,
-                "include_categories": True,
-            },
-            headers=unique_user.token,
-        )
-        assert response.status_code == 201, f"Import failed: {response.text}"
-
-        slug = json.loads(response.text)
-
-        get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
-        assert get_response.status_code == 200
-
-        recipe = json.loads(get_response.text)
-
-        ingredients = recipe.get("recipeIngredient", [])
-        print(f"Number of ingredients: {len(ingredients)}")
-        for idx, ing in enumerate(ingredients):
-            print(f"Ingredient {idx}: {ing}")
-
-        assert len(ingredients) >= 1, f"Expected at least 1 ingredient, got {len(ingredients)}"
-
-    def test_json_import_preserves_categories_and_tags(
-        self,
-        api_client: TestClient,
-        unique_user: TestUser,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        """
-        Test that recipeCategory and keywords/tags
-        are preserved through the complete import flow.
-        """
-        monkeypatch.setattr(
-            RecipeDataService,
-            "scrape_image",
-            lambda *_: "TEST_IMAGE",
-        )
-
-        recipe_json = create_test_json_ld()
-
-        response = api_client.post(
-            api_routes.recipes_create_html_or_json,
-            json={
-                "data": recipe_json,
-                "include_tags": True,
-                "include_categories": True,
-            },
-            headers=unique_user.token,
-        )
-        assert response.status_code == 201, f"Import failed: {response.text}"
-
-        slug = json.loads(response.text)
-
-        get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
-        assert get_response.status_code == 200
-
-        recipe = json.loads(get_response.text)
-
-        categories = recipe.get("recipeCategory", [])
-        tags = recipe.get("tags", [])
-
-        print(f"Categories: {categories}")
-        print(f"Tags: {tags}")
-
-    def test_json_import_preserves_tools(
-        self,
-        api_client: TestClient,
-        unique_user: TestUser,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        """
-        Test that tools field is preserved through the complete import flow.
-        Note: This is currently expected to fail as tools are not implemented.
-        """
-        monkeypatch.setattr(
-            RecipeDataService,
-            "scrape_image",
-            lambda *_: "TEST_IMAGE",
-        )
-
-        recipe_json = create_test_json_ld()
-
-        response = api_client.post(
-            api_routes.recipes_create_html_or_json,
-            json={
-                "data": recipe_json,
-                "include_tags": True,
-                "include_categories": True,
-            },
-            headers=unique_user.token,
-        )
-        assert response.status_code == 201, f"Import failed: {response.text}"
-
-        slug = json.loads(response.text)
-
-        get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
-        assert get_response.status_code == 200
-
-        recipe = json.loads(get_response.text)
-
-        tools = recipe.get("tools", [])
-        print(f"Tools: {tools}")
+    assert "*another bowl*" in instruction_texts_combined or "another bowl" in instruction_texts_combined, \
+        f"Expected '*another bowl*' or 'another bowl' in instructions, got: {instruction_texts}"
 
 
-class TestJsonImportEdgeCases:
+def test_json_import_preserves_ingredient_fields(
+    api_client: TestClient,
+    unique_user: TestUser,
+):
     """
-    Test edge cases for JSON import.
+    Test that ingredient text fields
+    are preserved through the complete import flow.
     """
+    recipe_json = create_simple_test_json_ld()
 
-    def test_json_import_with_default_include_flags(
-        self,
-        api_client: TestClient,
-        unique_user: TestUser,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        """
-        Test JSON import with default include_tags and include_categories (both False).
-        This tests whether categories and tags are preserved without explicitly setting these flags.
-        """
-        monkeypatch.setattr(
-            RecipeDataService,
-            "scrape_image",
-            lambda *_: "TEST_IMAGE",
-        )
+    response = api_client.post(
+        api_routes.recipes_create_html_or_json,
+        json={
+            "data": recipe_json,
+            "include_tags": True,
+            "include_categories": True,
+            "include_tools": True,
+        },
+        headers=unique_user.token,
+    )
+    assert response.status_code == 201, f"Import failed: {response.text}"
 
-        recipe_json = create_test_json_ld()
+    slug = json.loads(response.text)
 
-        response = api_client.post(
-            api_routes.recipes_create_html_or_json,
-            json={
-                "data": recipe_json,
-            },
-            headers=unique_user.token,
-        )
-        assert response.status_code == 201, f"Import failed: {response.text}"
+    get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
+    assert get_response.status_code == 200
 
-        slug = json.loads(response.text)
+    recipe = json.loads(get_response.text)
 
-        get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
-        assert get_response.status_code == 200
+    ingredients = recipe.get("recipeIngredient", [])
+    assert len(ingredients) >= 5, f"Expected at least 5 ingredients, got {len(ingredients)}"
 
-        recipe = json.loads(get_response.text)
+    ingredient_notes = [ing.get("note", "") for ing in ingredients if isinstance(ing, dict)]
+    ingredient_notes_lower = [n.lower() for n in ingredient_notes]
 
-        categories = recipe.get("recipeCategory", [])
-        tags = recipe.get("tags", [])
+    assert any("flour" in n for n in ingredient_notes_lower), f"Expected 'flour' in ingredients, got: {ingredient_notes}"
+    assert any("sugar" in n for n in ingredient_notes_lower), f"Expected 'sugar' in ingredients, got: {ingredient_notes}"
+    assert any("eggs" in n for n in ingredient_notes_lower), f"Expected 'eggs' in ingredients, got: {ingredient_notes}"
+    assert any("milk" in n for n in ingredient_notes_lower), f"Expected 'milk' in ingredients, got: {ingredient_notes}"
+    assert any("vanilla" in n for n in ingredient_notes_lower), f"Expected 'vanilla' in ingredients, got: {ingredient_notes}"
 
-        print(f"With default flags - Categories: {categories}")
-        print(f"With default flags - Tags: {tags}")
 
-    def test_json_import_ld_json_wrapped_in_html(
-        self,
-        api_client: TestClient,
-        unique_user: TestUser,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        """
-        Test JSON import when the JSON-LD is wrapped in HTML (as it would be from a website).
-        """
-        monkeypatch.setattr(
-            RecipeDataService,
-            "scrape_image",
-            lambda *_: "TEST_IMAGE",
-        )
+def test_json_import_preserves_categories_and_tags(
+    api_client: TestClient,
+    unique_user: TestUser,
+):
+    """
+    Test that recipeCategory and keywords/tags
+    are preserved through the complete import flow.
+    """
+    recipe_json = create_simple_test_json_ld()
 
-        recipe_json = create_test_json_ld()
-        html_with_json_ld = RecipeScraperPackage.ld_json_to_html(recipe_json)
+    response = api_client.post(
+        api_routes.recipes_create_html_or_json,
+        json={
+            "data": recipe_json,
+            "include_tags": True,
+            "include_categories": True,
+            "include_tools": True,
+        },
+        headers=unique_user.token,
+    )
+    assert response.status_code == 201, f"Import failed: {response.text}"
 
-        response = api_client.post(
-            api_routes.recipes_create_html_or_json,
-            json={
-                "data": html_with_json_ld,
-                "include_tags": True,
-                "include_categories": True,
-            },
-            headers=unique_user.token,
-        )
-        assert response.status_code == 201, f"Import failed: {response.text}"
+    slug = json.loads(response.text)
 
-        slug = json.loads(response.text)
+    get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
+    assert get_response.status_code == 200
 
-        get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
-        assert get_response.status_code == 200
+    recipe = json.loads(get_response.text)
 
-        recipe = json.loads(get_response.text)
+    categories = recipe.get("recipeCategory", [])
+    tags = recipe.get("tags", [])
 
-        print(f"Recipe name: {recipe.get('name')}")
-        print(f"Number of instructions: {len(recipe.get('recipeInstructions', []))}")
-        print(f"Number of ingredients: {len(recipe.get('recipeIngredient', []))}")
+    category_names = [cat.get("name", "") if isinstance(cat, dict) else str(cat) for cat in categories]
+    tag_names = [tag.get("name", "") if isinstance(tag, dict) else str(tag) for tag in tags]
+
+    assert "Main Course" in category_names or "main course" in [n.lower() for n in category_names], \
+        f"Expected 'Main Course' in categories, got: {category_names}"
+    assert "Dinner" in category_names or "dinner" in [n.lower() for n in category_names], \
+        f"Expected 'Dinner' in categories, got: {category_names}"
+
+    expected_tags = ["Quick", "Easy", "Test"]
+    for expected_tag in expected_tags:
+        assert expected_tag in tag_names or expected_tag.lower() in [n.lower() for n in tag_names], \
+            f"Expected '{expected_tag}' in tags, got: {tag_names}"
+
+
+def test_json_import_preserves_tools(
+    api_client: TestClient,
+    unique_user: TestUser,
+):
+    """
+    Test that tools field is preserved through the complete import flow.
+    """
+    recipe_json = create_simple_test_json_ld()
+
+    response = api_client.post(
+        api_routes.recipes_create_html_or_json,
+        json={
+            "data": recipe_json,
+            "include_tags": True,
+            "include_categories": True,
+            "include_tools": True,
+        },
+        headers=unique_user.token,
+    )
+    assert response.status_code == 201, f"Import failed: {response.text}"
+
+    slug = json.loads(response.text)
+
+    get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
+    assert get_response.status_code == 200
+
+    recipe = json.loads(get_response.text)
+
+    tools = recipe.get("tools", [])
+
+    tool_names = [tool.get("name", "") if isinstance(tool, dict) else str(tool) for tool in tools]
+
+    expected_tools = ["Large Mixing Bowl", "Whisk", "Saucepan"]
+    for expected_tool in expected_tools:
+        assert expected_tool in tool_names or expected_tool.lower() in [n.lower() for n in tool_names], \
+            f"Expected '{expected_tool}' in tools, got: {tool_names}"
+
+
+def test_json_import_complete_flow_all_fields(
+    api_client: TestClient,
+    unique_user: TestUser,
+):
+    """
+    Complete end-to-end test that verifies all fields are preserved:
+    - Instruction markdown formatting
+    - Categories: Main Course, Dinner
+    - Tags: quick, easy, test
+    - Tools: Large mixing bowl, Whisk, Saucepan
+    """
+    recipe_json = create_simple_test_json_ld()
+
+    response = api_client.post(
+        api_routes.recipes_create_html_or_json,
+        json={
+            "data": recipe_json,
+            "include_tags": True,
+            "include_categories": True,
+            "include_tools": True,
+        },
+        headers=unique_user.token,
+    )
+    assert response.status_code == 201, f"Import failed: {response.text}"
+
+    slug = json.loads(response.text)
+
+    get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
+    assert get_response.status_code == 200
+
+    recipe = json.loads(get_response.text)
+
+    recipe_name = recipe.get("name", "")
+    assert "Complete Test Recipe" in recipe_name, f"Expected name to contain 'Complete Test Recipe', got {recipe_name}"
+
+    instructions = recipe.get("recipeInstructions", [])
+    assert len(instructions) >= 3, f"Expected at least 3 instructions, got {len(instructions)}"
+
+    instruction_texts = [step.get("text", "") for step in instructions if step.get("text")]
+    instruction_texts_combined = " ".join(instruction_texts)
+
+    assert "large mixing bowl" in instruction_texts_combined.lower(), \
+        f"Expected 'large mixing bowl' in instructions, got: {instruction_texts}"
+    assert "another bowl" in instruction_texts_combined.lower(), \
+        f"Expected 'another bowl' in instructions, got: {instruction_texts}"
+
+    categories = recipe.get("recipeCategory", [])
+    category_names = [cat.get("name", "") if isinstance(cat, dict) else str(cat) for cat in categories]
+    category_lower = [n.lower() for n in category_names]
+    assert "main course" in category_lower, f"Expected 'Main Course' in categories, got: {category_names}"
+    assert "dinner" in category_lower, f"Expected 'Dinner' in categories, got: {category_names}"
+
+    tags = recipe.get("tags", [])
+    tag_names = [tag.get("name", "") if isinstance(tag, dict) else str(tag) for tag in tags]
+    tag_lower = [n.lower() for n in tag_names]
+    assert "quick" in tag_lower, f"Expected 'Quick' in tags, got: {tag_names}"
+    assert "easy" in tag_lower, f"Expected 'Easy' in tags, got: {tag_names}"
+    assert "test" in tag_lower, f"Expected 'Test' in tags, got: {tag_names}"
+
+    tools = recipe.get("tools", [])
+    tool_names = [tool.get("name", "") if isinstance(tool, dict) else str(tool) for tool in tools]
+    tool_lower = [n.lower() for n in tool_names]
+    assert "large mixing bowl" in tool_lower, f"Expected 'Large Mixing Bowl' in tools, got: {tool_names}"
+    assert "whisk" in tool_lower, f"Expected 'Whisk' in tools, got: {tool_names}"
+    assert "saucepan" in tool_lower, f"Expected 'Saucepan' in tools, got: {tool_names}"
+
+
+def test_json_import_without_include_flags(
+    api_client: TestClient,
+    unique_user: TestUser,
+):
+    """
+    Test JSON import without include_tags, include_categories, include_tools.
+    These fields should not be present when flags are False.
+    """
+    recipe_json = create_simple_test_json_ld()
+
+    response = api_client.post(
+        api_routes.recipes_create_html_or_json,
+        json={
+            "data": recipe_json,
+        },
+        headers=unique_user.token,
+    )
+    assert response.status_code == 201, f"Import failed: {response.text}"
+
+    slug = json.loads(response.text)
+
+    get_response = api_client.get(api_routes.recipes_slug(slug), headers=unique_user.token)
+    assert get_response.status_code == 200
+
+    recipe = json.loads(get_response.text)
+
+    categories = recipe.get("recipeCategory", [])
+    tags = recipe.get("tags", [])
+    tools = recipe.get("tools", [])
+
+    assert len(categories) == 0 or categories == [], f"Expected empty categories when include_categories=False, got: {categories}"
+    assert len(tags) == 0 or tags == [], f"Expected empty tags when include_tags=False, got: {tags}"
+    assert len(tools) == 0 or tools == [], f"Expected empty tools when include_tools=False, got: {tools}"

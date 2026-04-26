@@ -11,6 +11,7 @@ class ScrapeRecipeTest(MealieModel):
 class ScrapeRecipeBase(MealieModel):
     include_tags: bool = False
     include_categories: bool = False
+    include_tools: bool = False
 
 
 class ScrapeRecipe(ScrapeRecipeBase):

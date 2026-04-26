@@ -616,6 +616,23 @@ def clean_tags(data: str | list[str]) -> list[str]:
             # raise TypeError(f"Unexpected type for tags: {type(data)}, {data}")
 
 
+def clean_tools(data: str | list[str]) -> list[str]:
+    """
+    Gets tools as a list or natural language list and returns
+    them into a list of strings of individual tools
+    """
+    if not data:
+        return []
+
+    match data:
+        case [str(), *_]:
+            return [tool.strip().title() for tool in data if tool.strip()]
+        case str(data):
+            return clean_tools(data.split(","))
+        case _:
+            return []
+
+
 def clean_nutrition(nutrition: dict | None) -> dict[str, str]:
     """
     clean_nutrition takes a dictionary of nutrition information and cleans it up
