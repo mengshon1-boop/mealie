@@ -153,6 +153,11 @@ class RecipeService(RecipeServiceBase):
         The main creation point for recipes. The factor method returns an instance of the
         Recipe Schema class with the appropriate defaults set. Recipes should not be created
         elsewhere to avoid conflicts.
+
+        Note: Default values for recipe_ingredient and recipe_instructions are only applied
+        when the keys are NOT present in additional_attrs. This allows:
+        - CreateRecipe (which only has 'name') to get default ingredients/steps
+        - Recipe (which has all fields) to preserve user-provided values (including empty lists)
         """
         additional_attrs = additional_attrs or {}
         additional_attrs["name"] = name
@@ -164,12 +169,12 @@ class RecipeService(RecipeServiceBase):
             for i in range(len(additional_attrs.get("tags", []))):
                 additional_attrs["tags"][i]["group_id"] = self.user.group_id
 
-        if not additional_attrs.get("recipe_ingredient"):
+        if "recipe_ingredient" not in additional_attrs:
             additional_attrs["recipe_ingredient"] = [
                 RecipeIngredient(note=self.t("recipe.recipe-defaults.ingredient-note"))
             ]
 
-        if not additional_attrs.get("recipe_instructions"):
+        if "recipe_instructions" not in additional_attrs:
             additional_attrs["recipe_instructions"] = [RecipeStep(text=self.t("recipe.recipe-defaults.step-text"))]
 
         return Recipe(**additional_attrs)
