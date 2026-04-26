@@ -746,3 +746,185 @@ def test_cleaner_clean_notes(case: CleanerCase) -> None:
 def test_pretty_print_timedelta(t, max_components, max_decimal_places, expected):
     translator = get_locale_provider()
     assert cleaner.pretty_print_timedelta(t, translator, max_components, max_decimal_places) == expected
+
+
+class TestCleanInstructionsPreserveFields:
+    """Test that clean_instructions preserves title, summary, and markdown formatting."""
+
+    def test_preserves_instruction_title(self):
+        """Test that instruction section titles are preserved."""
+        instructions = [
+            {"title": "Preparation", "text": "Preheat the oven to 350°F."},
+            {"title": "Preparation", "text": "Mix the dry ingredients in a large bowl."},
+            {"title": "Cooking", "text": "Pour the mixture into a baking pan."},
+        ]
+        
+        result = cleaner.clean_instructions(instructions)
+        
+        assert len(result) == 3
+        assert result[0]["title"] == "Preparation"
+        assert result[1]["title"] == "Preparation"
+        assert result[2]["title"] == "Cooking"
+        assert result[0]["text"] == "Preheat the oven to 350°F."
+
+    def test_preserves_instruction_summary(self):
+        """Test that instruction summary field is preserved."""
+        instructions = [
+            {
+                "title": "Step 1",
+                "summary": "This is a summary of the step",
+                "text": "Detailed instructions go here."
+            },
+        ]
+        
+        result = cleaner.clean_instructions(instructions)
+        
+        assert len(result) == 1
+        assert result[0]["title"] == "Step 1"
+        assert result[0]["summary"] == "This is a summary of the step"
+        assert result[0]["text"] == "Detailed instructions go here."
+
+    def test_preserves_markdown_formatting(self):
+        """Test that markdown formatting in instruction text is preserved."""
+        markdown_text = """
+**Ingredients:**
+- 1 cup flour
+- 2 eggs
+- *1/2 cup milk*
+
+## Instructions
+1. Mix everything together
+2. Bake at 350°F for 20 minutes
+        """.strip()
+        
+        instructions = [{"text": markdown_text}]
+        result = cleaner.clean_instructions(instructions)
+        
+        assert len(result) == 1
+        assert "**Ingredients:**" in result[0]["text"]
+        assert "- 1 cup flour" in result[0]["text"]
+        assert "*1/2 cup milk*" in result[0]["text"]
+        assert "## Instructions" in result[0]["text"]
+        assert "1. Mix everything together" in result[0]["text"]
+
+    def test_preserves_newlines(self):
+        """Test that newlines are preserved in instruction text."""
+        text_with_newlines = "Line 1\nLine 2\n\nLine 3 after blank line"
+        instructions = [{"text": text_with_newlines}]
+        
+        result = cleaner.clean_instructions(instructions)
+        
+        assert len(result) == 1
+        assert "Line 1\nLine 2" in result[0]["text"]
+
+
+class TestCleanIngredientsPreserveFields:
+    """Test that clean_ingredients preserves title, note, and other important fields."""
+
+    def test_preserves_ingredient_title(self):
+        """Test that ingredient section titles are preserved."""
+        ingredients = [
+            {"title": "For the sauce", "note": "1 cup tomato sauce"},
+            {"title": "For the sauce", "note": "2 cloves garlic, minced"},
+            {"title": "For the pasta", "note": "1 lb spaghetti"},
+        ]
+        
+        result = cleaner.clean_ingredients(ingredients)
+        
+        assert len(result) == 3
+        assert result[0]["title"] == "For the sauce"
+        assert result[1]["title"] == "For the sauce"
+        assert result[2]["title"] == "For the pasta"
+        assert result[0]["note"] == "1 cup tomato sauce"
+
+    def test_preserves_ingredient_note(self):
+        """Test that ingredient note field is preserved."""
+        ingredients = [
+            {"note": "chopped", "food": {"name": "onion"}, "quantity": 1},
+        ]
+        
+        result = cleaner.clean_ingredients(ingredients)
+        
+        assert len(result) == 1
+        assert result[0]["note"] == "chopped"
+
+    def test_preserves_original_text(self):
+        """Test that ingredient original_text field is preserved."""
+        ingredients = [
+            {"original_text": "1 cup flour, sifted", "note": "sifted", "food": {"name": "flour"}},
+        ]
+        
+        result = cleaner.clean_ingredients(ingredients)
+        
+        assert len(result) == 1
+        assert result[0]["original_text"] == "1 cup flour, sifted"
+
+    def test_preserves_quantity(self):
+        """Test that ingredient quantity is preserved as a number."""
+        ingredients = [
+            {"quantity": 2.5, "note": "cups", "food": {"name": "flour"}},
+        ]
+        
+        result = cleaner.clean_ingredients(ingredients)
+        
+        assert len(result) == 1
+        assert result[0]["quantity"] == 2.5
+
+    def test_preserves_nested_unit_and_food(self):
+        """Test that nested unit and food dictionaries are preserved."""
+        ingredients = [
+            {
+                "quantity": 1,
+                "unit": {"name": "cup", "abbreviation": "c"},
+                "food": {"name": "flour", "plural_name": "flour"},
+                "note": "sifted",
+            },
+        ]
+        
+        result = cleaner.clean_ingredients(ingredients)
+        
+        assert len(result) == 1
+        assert result[0]["unit"] is not None
+        assert result[0]["unit"]["name"] == "cup"
+        assert result[0]["food"] is not None
+        assert result[0]["food"]["name"] == "flour"
+
+
+class TestSanitizeInstructionTextPreservesMarkdown:
+    """Test that _sanitize_instruction_text preserves markdown formatting."""
+
+    def test_preserves_bold_markdown(self):
+        text = "This is **bold** text"
+        result = cleaner._sanitize_instruction_text(text)
+        assert "**bold**" in result
+
+    def test_preserves_italic_markdown(self):
+        text = "This is *italic* text"
+        result = cleaner._sanitize_instruction_text(text)
+        assert "*italic*" in result
+
+    def test_preserves_code_backticks(self):
+        text = "Use `1 cup` of flour"
+        result = cleaner._sanitize_instruction_text(text)
+        assert "`1 cup`" in result
+
+    def test_preserves_headings(self):
+        text = "## Step 1\n\nDo something"
+        result = cleaner._sanitize_instruction_text(text)
+        assert "## Step 1" in result
+
+    def test_preserves_lists(self):
+        text = "- Item 1\n- Item 2\n- Item 3"
+        result = cleaner._sanitize_instruction_text(text)
+        assert "- Item 1" in result
+        assert "- Item 2" in result
+        assert "- Item 3" in result
+
+    def test_removes_html_tags(self):
+        text = "<p>This is <strong>bold</strong></p>"
+        result = cleaner._sanitize_instruction_text(text)
+        assert "<p>" not in result
+        assert "</p>" not in result
+        assert "<strong>" not in result
+        assert "</strong>" not in result
+        assert "This is bold" in result
