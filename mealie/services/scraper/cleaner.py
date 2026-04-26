@@ -147,7 +147,8 @@ def clean_instructions(steps_object: list | dict | str, default: list | None = N
         TypeError: If the instructions field is not a supported type a TypeError is raised.
 
     Returns:
-        list[dict]: An ordered list of dictionaries with the keys `text`
+        list[dict]: An ordered list of dictionaries with the keys `text`, optionally including
+                    `title` (section/group title), `summary`, and other fields that may be present
     """
     if not steps_object:
         return default or []
@@ -160,15 +161,25 @@ def clean_instructions(steps_object: list | dict | str, default: list | None = N
             # match case before being converted to a list of instructions
             #
             # [
-            #   {"text": "Instruction A"},
-            #   {"text": "Instruction B"},
+            #   {"title": "Section 1", "text": "Instruction A"},
+            #   {"title": "Section 1", "text": "Instruction B"},
             # ]
             #
-            return [
-                {"text": _sanitize_instruction_text(instruction["text"])}
-                for instruction in steps_object
-                if "text" in instruction and instruction["text"].strip()
-            ]
+            # Preserve title, summary, and other fields while sanitizing text
+            cleaned_instructions = []
+            for instruction in steps_object:
+                if "text" not in instruction or not instruction["text"].strip():
+                    continue
+                
+                cleaned_instruction = {"text": _sanitize_instruction_text(instruction["text"])}
+                
+                if "title" in instruction and instruction["title"]:
+                    cleaned_instruction["title"] = clean_string(instruction["title"])
+                if "summary" in instruction and instruction["summary"]:
+                    cleaned_instruction["summary"] = clean_string(instruction["summary"])
+                
+                cleaned_instructions.append(cleaned_instruction)
+            return cleaned_instructions
         case {0: {"text": str()}} | {"0": {"text": str()}} | {1: {"text": str()}} | {"1": {"text": str()}}:
             # Some recipes have a dict with a string key representing the index, unsure if these can
             # be an int or not so we match against both. Additionally, we match against both 0 and 1 indexed
@@ -235,15 +246,13 @@ def clean_instructions(steps_object: list | dict | str, default: list | None = N
 def _sanitize_instruction_text(line: str | dict) -> str:
     """
     _sanitize_instructions_text does some basic checking if the value is a string or dictionary
-    and returns the value of the `text` key if it is a dictionary. The returned string is passed through the
-    `clean_string` function to remove any html tags and extra whitespace in a loop until the string
-    is stable.
+    and returns the value of the `text` key if it is a dictionary. This function preserves
+    markdown formatting while only removing HTML tags.
 
-    Calling `clean_string` in a loop is necessary because some sites return a string with erroneously escaped
-    html tags or markup.
+    Note: This function intentionally preserves markdown formatting (newlines, indentation, etc.)
+    and only strips HTML tags. For full cleaning (removing extra whitespace), use `clean_string`.
     """
     if isinstance(line, dict):
-        # Some Recipes dotnot adhear to schema
         try:
             line = line["text"]
         except Exception:
@@ -253,12 +262,12 @@ def _sanitize_instruction_text(line: str | dict) -> str:
         return ""
 
     line = typing.cast(str, line)
-    clean_line = clean_string(line.strip())
-
-    while not clean_line == (clean_line := clean_string(clean_line)):
-        pass
-
-    return clean_line
+    
+    line = html.unescape(line)
+    line = MATCH_HTML_TAGS.sub("", line)
+    line = line.replace("\xa0", " ").replace("\t", " ").strip()
+    
+    return line
 
 
 def clean_ingredients(ingredients: list | str | None, default: list | None = None) -> list[str | dict]:
@@ -272,7 +281,55 @@ def clean_ingredients(ingredients: list | str | None, default: list | None = Non
 
     Raises:
         TypeError: If the ingredients field is not a supported type a TypeError is raised.
+
+    Note: This function preserves important fields like `title` (section/group title),
+    `note`, `original_text`, etc. while only cleaning string values.
     """
+    def _clean_ingredient_dict(ing: dict) -> dict:
+        """Clean an ingredient dictionary, preserving important fields."""
+        cleaned = {}
+        
+        for key, value in ing.items():
+            if value is None:
+                continue
+            
+            if key in ["title", "note", "original_text", "display"]:
+                if isinstance(value, str):
+                    cleaned[key] = _sanitize_instruction_text(value)
+                else:
+                    cleaned[key] = value
+            
+            elif key in ["quantity"]:
+                cleaned[key] = value
+            
+            elif key in ["unit", "food", "referenced_recipe"]:
+                if isinstance(value, dict):
+                    cleaned[key] = _clean_ingredient_nested_dict(value)
+                else:
+                    cleaned[key] = value
+            
+            else:
+                if isinstance(value, str):
+                    cleaned[key] = clean_string(value)
+                elif isinstance(value, dict):
+                    cleaned[key] = _clean_ingredient_nested_dict(value)
+                else:
+                    cleaned[key] = value
+        
+        return cleaned
+    
+    def _clean_ingredient_nested_dict(d: dict) -> dict:
+        """Clean a nested dictionary (like unit or food)."""
+        cleaned = {}
+        for key, value in d.items():
+            if value is None:
+                continue
+            if isinstance(value, str):
+                cleaned[key] = clean_string(value)
+            else:
+                cleaned[key] = value
+        return cleaned
+    
     match ingredients:
         case None:
             return default or []
@@ -280,7 +337,7 @@ def clean_ingredients(ingredients: list | str | None, default: list | None = Non
             cleaned_ingredients: list[str | dict] = []
             for ing in ingredients:
                 if isinstance(ing, dict):
-                    cleaned_ingredients.append({clean_string(k): clean_string(v) for k, v in ing.items()})
+                    cleaned_ingredients.append(_clean_ingredient_dict(ing))
                 else:
                     cleaned_ingredients.append(clean_string(ing))
             return cleaned_ingredients
@@ -557,6 +614,23 @@ def clean_tags(data: str | list[str]) -> list[str]:
             return []
             # should probably raise exception
             # raise TypeError(f"Unexpected type for tags: {type(data)}, {data}")
+
+
+def clean_tools(data: str | list[str]) -> list[str]:
+    """
+    Gets tools as a list or natural language list and returns
+    them into a list of strings of individual tools
+    """
+    if not data:
+        return []
+
+    match data:
+        case [str(), *_]:
+            return [tool.strip().title() for tool in data if tool.strip()]
+        case str(data):
+            return clean_tools(data.split(","))
+        case _:
+            return []
 
 
 def clean_nutrition(nutrition: dict | None) -> dict[str, str]:

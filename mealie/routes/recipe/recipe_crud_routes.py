@@ -254,6 +254,10 @@ class RecipeController(BaseRecipeController):
             ctx = ScraperContext(self.repos)
             recipe.recipe_category = extras.use_categories(ctx)  # type: ignore
 
+        if req.include_tools:
+            ctx = ScraperContext(self.repos)
+            recipe.tools = extras.use_tools(ctx)  # type: ignore
+
         new_recipe = self.service.create_one(recipe)
 
         if new_recipe:

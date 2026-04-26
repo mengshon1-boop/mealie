@@ -1,7 +1,15 @@
 from datetime import timedelta
 
-import ldap
-from ldap.ldapobject import LDAPObject
+try:
+    import ldap
+    from ldap.ldapobject import LDAPObject
+
+    LDAP_AVAILABLE = True
+except ImportError:
+    ldap = None
+    LDAPObject = None
+    LDAP_AVAILABLE = False
+
 from sqlalchemy.orm.session import Session
 
 from mealie.core import root_logger

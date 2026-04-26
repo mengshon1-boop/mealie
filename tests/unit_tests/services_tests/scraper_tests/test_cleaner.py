@@ -88,3 +88,195 @@ def test_clean_scraper_preserves_notes():
     assert recipe.notes[0].text == "Keep refrigerated up to 3 days"
     assert recipe.notes[1].title == "Variation"
     assert recipe.notes[1].text == "Add chili flakes for extra heat"
+
+
+class TestCleanFunctionPreservesFields:
+    """Test that cleaner.clean preserves important fields like recipeCategory, tools, tags, etc."""
+
+    def test_clean_preserves_recipe_category(self):
+        """Test that recipeCategory field is preserved through cleaner.clean."""
+        translator = get_locale_provider()
+        recipe_data = {
+            "name": "Test Recipe",
+            "recipeCategory": ["Dinner", "Italian", "Pasta"],
+            "recipeIngredient": ["1 cup flour"],
+            "recipeInstructions": [{"text": "Mix everything"}],
+        }
+        
+        result = cleaner.clean(recipe_data, translator)
+        
+        assert result.recipe_category is not None
+        assert len(result.recipe_category) == 3
+        assert "Dinner" in result.recipe_category
+        assert "Italian" in result.recipe_category
+        assert "Pasta" in result.recipe_category
+
+    def test_clean_preserves_tools(self):
+        """Test that tools field is preserved through cleaner.clean."""
+        translator = get_locale_provider()
+        recipe_data = {
+            "name": "Test Recipe",
+            "tools": ["Oven", "Mixing Bowl", "Whisk"],
+            "recipeIngredient": ["1 cup flour"],
+            "recipeInstructions": [{"text": "Mix everything"}],
+        }
+        
+        result = cleaner.clean(recipe_data, translator)
+        
+        assert result.tools is not None
+        assert len(result.tools) == 3
+        assert "Oven" in result.tools
+        assert "Mixing Bowl" in result.tools
+        assert "Whisk" in result.tools
+
+    def test_clean_preserves_tags(self):
+        """Test that tags field is preserved through cleaner.clean."""
+        translator = get_locale_provider()
+        recipe_data = {
+            "name": "Test Recipe",
+            "tags": ["Quick", "Easy", "Vegetarian"],
+            "recipeIngredient": ["1 cup flour"],
+            "recipeInstructions": [{"text": "Mix everything"}],
+        }
+        
+        result = cleaner.clean(recipe_data, translator)
+        
+        assert result.tags is not None
+        assert len(result.tags) == 3
+        assert "Quick" in result.tags
+        assert "Easy" in result.tags
+        assert "Vegetarian" in result.tags
+
+    def test_clean_preserves_instruction_title_and_summary(self):
+        """Test that instruction title and summary are preserved through cleaner.clean."""
+        translator = get_locale_provider()
+        recipe_data = {
+            "name": "Test Recipe",
+            "recipeIngredient": ["1 cup flour"],
+            "recipeInstructions": [
+                {
+                    "title": "Preparation",
+                    "summary": "This step prepares the ingredients",
+                    "text": "Mix flour with water"
+                },
+                {
+                    "title": "Preparation",
+                    "summary": "This step prepares more ingredients",
+                    "text": "Add eggs to the mixture"
+                },
+                {
+                    "title": "Cooking",
+                    "summary": "This step cooks the dish",
+                    "text": "Bake at 350°F"
+                },
+            ],
+        }
+        
+        result = cleaner.clean(recipe_data, translator)
+        
+        assert result.recipe_instructions is not None
+        assert len(result.recipe_instructions) == 3
+        assert result.recipe_instructions[0].title == "Preparation"
+        assert result.recipe_instructions[0].summary == "This step prepares the ingredients"
+        assert result.recipe_instructions[1].title == "Preparation"
+        assert result.recipe_instructions[1].summary == "This step prepares more ingredients"
+        assert result.recipe_instructions[2].title == "Cooking"
+        assert result.recipe_instructions[2].summary == "This step cooks the dish"
+
+    def test_clean_preserves_ingredient_title_and_note(self):
+        """Test that ingredient title and note are preserved through cleaner.clean."""
+        translator = get_locale_provider()
+        recipe_data = {
+            "name": "Test Recipe",
+            "recipeIngredient": [
+                {
+                    "title": "For the sauce",
+                    "note": "chopped finely",
+                    "original_text": "1 onion, chopped finely",
+                    "quantity": 1,
+                    "food": {"name": "onion"},
+                },
+                {
+                    "title": "For the sauce",
+                    "note": "minced",
+                    "original_text": "2 cloves garlic, minced",
+                    "quantity": 2,
+                    "food": {"name": "garlic"},
+                },
+                {
+                    "title": "For the pasta",
+                    "note": "uncooked",
+                    "original_text": "1 lb spaghetti",
+                    "quantity": 1,
+                    "unit": {"name": "pound"},
+                    "food": {"name": "spaghetti"},
+                },
+            ],
+            "recipeInstructions": [{"text": "Cook everything"}],
+        }
+        
+        result = cleaner.clean(recipe_data, translator)
+        
+        assert result.recipe_ingredient is not None
+        assert len(result.recipe_ingredient) == 3
+        
+        assert result.recipe_ingredient[0].title == "For the sauce"
+        assert result.recipe_ingredient[0].note == "chopped finely"
+        assert result.recipe_ingredient[0].original_text == "1 onion, chopped finely"
+        assert result.recipe_ingredient[0].quantity == 1
+        
+        assert result.recipe_ingredient[1].title == "For the sauce"
+        assert result.recipe_ingredient[1].note == "minced"
+        
+        assert result.recipe_ingredient[2].title == "For the pasta"
+        assert result.recipe_ingredient[2].note == "uncooked"
+
+    def test_clean_preserves_markdown_in_instructions(self):
+        """Test that markdown formatting is preserved in instruction text through cleaner.clean."""
+        translator = get_locale_provider()
+        markdown_text = """
+**Ingredients:**
+- 1 cup flour
+- 2 eggs
+- *1/2 cup milk*
+
+## Instructions
+1. Mix everything together
+2. Bake at 350°F for 20 minutes
+        """.strip()
+        
+        recipe_data = {
+            "name": "Test Recipe",
+            "recipeIngredient": ["1 cup flour"],
+            "recipeInstructions": [{"text": markdown_text}],
+        }
+        
+        result = cleaner.clean(recipe_data, translator)
+        
+        assert result.recipe_instructions is not None
+        assert len(result.recipe_instructions) == 1
+        instruction_text = result.recipe_instructions[0].text
+        assert "**Ingredients:**" in instruction_text
+        assert "- 1 cup flour" in instruction_text
+        assert "*1/2 cup milk*" in instruction_text
+        assert "## Instructions" in instruction_text
+
+    def test_clean_preserves_empty_lists(self):
+        """Test that empty lists are preserved (not replaced with defaults) through cleaner.clean."""
+        translator = get_locale_provider()
+        recipe_data = {
+            "name": "Test Recipe",
+            "recipeIngredient": [],
+            "recipeInstructions": [],
+            "recipeCategory": [],
+            "tags": [],
+            "tools": [],
+        }
+        
+        result = cleaner.clean(recipe_data, translator)
+        
+        assert result.recipe_ingredient == []
+        assert result.recipe_instructions == []
+        assert result.recipe_category == []
+        assert result.tags == []
+        assert result.tools == []
