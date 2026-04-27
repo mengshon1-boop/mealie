@@ -55,6 +55,14 @@
             :return-object="false"
             :rules="[requiredRule]"
           />
+          <v-number-input
+            v-if="newMeal.recipeId"
+            v-model.number="newMeal.scale"
+            :label="$t('meal-plan.recipe-scale')"
+            :min="0.1"
+            :step="0.5"
+            class="mt-2"
+          />
           <template v-else>
             <v-text-field v-model="newMeal.title" :rules="[requiredRule]" :label="$t('meal-plan.meal-title')" />
             <v-textarea v-model="newMeal.text" rows="2" :label="$t('meal-plan.meal-note')" />
@@ -334,6 +342,7 @@ const newMeal = reactive({
   id: 0,
   groupId: "",
   userId: auth.user.value?.id || "",
+  scale: 1 as number,
 });
 
 const newMealDateString = computed(() => {
@@ -353,7 +362,7 @@ function openDialog(date: Date) {
 }
 
 function editMeal(mealplan: UpdatePlanEntry) {
-  const { date, title, text, entryType, recipeId, id, groupId, userId } = mealplan;
+  const { date, title, text, entryType, recipeId, id, groupId, userId, scale } = mealplan;
   if (!entryType) return;
 
   const [year, month, day] = date.split("-").map(Number);
@@ -366,6 +375,7 @@ function editMeal(mealplan: UpdatePlanEntry) {
   newMeal.id = id;
   newMeal.groupId = groupId;
   newMeal.userId = userId || auth.user.value?.id || "";
+  newMeal.scale = scale || 1;
 
   state.value.dialog = true;
   dialog.note = !recipeId;
@@ -378,6 +388,7 @@ function resetDialog() {
   newMeal.entryType = "dinner";
   newMeal.recipeId = undefined;
   newMeal.existing = false;
+  newMeal.scale = 1;
 }
 
 async function randomMeal(date: Date, type: PlanEntryType) {
