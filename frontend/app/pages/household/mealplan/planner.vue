@@ -245,14 +245,14 @@ const weekRecipesWithScales = computed(() => {
   for (const day of mealsByDate.value) {
     for (const meal of day.meals) {
       if (meal.recipe) {
-        allRecipes.push(meal.recipe);
+        allRecipes.push({
+          ...meal.recipe,
+          scale: (meal as any).scale || 1,
+        });
       }
     }
   }
-  return allRecipes.map(recipe => ({
-    scale: 1,
-    ...recipe,
-  }));
+  return allRecipes;
 });
 
 async function getShoppingLists() {
