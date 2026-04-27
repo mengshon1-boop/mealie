@@ -1,22 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Recipe, RecipeIngredient } from "~/lib/api/types/recipe";
-
-interface RecipeWithScale extends Recipe {
-  scale: number;
-}
-
-interface ShoppingListIngredientSection {
-  sectionName: string;
-  ingredients: { checked: boolean; ingredient: RecipeIngredient }[];
-}
-
-interface ShoppingListRecipeIngredientSection {
-  recipeId: string;
-  recipeName: string;
-  recipeScale: number;
-  ingredientSections: ShoppingListIngredientSection[];
-  parentRecipe?: Recipe;
-}
+import {
+  consolidateRecipes,
+  buildIngredientSections,
+  type RecipeWithScale,
+  type ShoppingListIngredient,
+  type ShoppingListIngredientSection,
+  type ShoppingListRecipeIngredientSection,
+} from "~/composables/shopping-list/use-consolidate-recipes";
 
 function createMockIngredient(note: string, quantity: number = 1): RecipeIngredient {
   return {
@@ -33,127 +24,56 @@ function createMockRecipe(options: {
   slug?: string;
   name?: string | null;
   ingredients?: RecipeIngredient[];
+  scale?: number;
 }): RecipeWithScale {
   return {
     id: options.id ?? null,
     slug: options.slug,
     name: options.name ?? null,
     recipeIngredient: options.ingredients ?? [],
-    scale: 1,
+    scale: options.scale ?? 1,
   } as RecipeWithScale;
 }
 
-function buildIngredientSections(ingredients: { checked: boolean; ingredient: RecipeIngredient }[]): ShoppingListIngredientSection[] {
-  let currentTitle = "";
-  const sections = ingredients.reduce((acc, ing) => {
-    if (ing.ingredient.title) {
-      currentTitle = ing.ingredient.title;
-    }
-    if (!acc.length || currentTitle !== acc[acc.length - 1].sectionName) {
-      acc.push({ sectionName: currentTitle, ingredients: [] });
-    }
-    acc[acc.length - 1].ingredients.push(ing);
-    return acc;
-  }, [] as ShoppingListIngredientSection[]);
-  return sections;
-}
-
-function consolidateRecipesCoreLogic(recipes: RecipeWithScale[], getRecipeData: (slugOrId: string) => Recipe | null): ShoppingListRecipeIngredientSection[] {
-  const recipeSectionMap = new Map<string, ShoppingListRecipeIngredientSection>();
-
-  for (const recipe of recipes) {
-    const recipeKey = recipe.id || recipe.slug || "";
-    if (!recipeKey) {
-      continue;
-    }
-
-    if (recipeSectionMap.has(recipeKey)) {
-      const existingSection = recipeSectionMap.get(recipeKey);
-      if (existingSection) {
-        existingSection.recipeScale += recipe.scale;
-      }
-      continue;
-    }
-
-    let recipeData = { ...recipe };
-    if (!(recipeData.id && recipeData.name && recipeData.recipeIngredient)) {
-      const lookupKey = recipeData.slug || recipeData.id;
-      if (!lookupKey) {
-        continue;
-      }
-      const data = getRecipeData(lookupKey);
-      if (!data?.recipeIngredient?.length) {
-        continue;
-      }
-      recipeData = {
-        ...recipeData,
-        id: data.id || "",
-        name: data.name || "",
-        recipeIngredient: data.recipeIngredient,
-      };
-    } else if (!recipeData.recipeIngredient.length) {
-      continue;
-    }
-
-    const ownIngs: { checked: boolean; ingredient: RecipeIngredient }[] = [];
-    recipeData.recipeIngredient.forEach((ing) => {
-      if (!ing.referencedRecipe) {
-        ownIngs.push({
-          checked: true,
-          ingredient: ing,
-        });
-      }
-    });
-
-    recipeSectionMap.set(recipeKey, {
-      recipeId: recipeData.id,
-      recipeName: recipeData.name,
-      recipeScale: recipeData.scale,
-      ingredientSections: buildIngredientSections(ownIngs),
-    });
-  }
-
-  return Array.from(recipeSectionMap.values());
-}
-
-describe("consolidateRecipesCoreLogic", () => {
+describe("consolidateRecipes - core logic", () => {
   const ing1 = createMockIngredient("Flour", 2);
   const ing2 = createMockIngredient("Sugar", 1);
   const ing3 = createMockIngredient("Eggs", 3);
 
-  it("should handle empty recipes list", () => {
-    const result = consolidateRecipesCoreLogic([], () => null);
-    expect(result).toEqual([]);
-  });
-
-  it("should skip recipes with neither id nor slug", () => {
-    const recipe = createMockRecipe({
-      id: null,
-      slug: undefined,
-      name: "Test Recipe",
-      ingredients: [ing1],
-    });
-    recipe.id = null;
-    recipe.slug = undefined;
-
-    const result = consolidateRecipesCoreLogic([recipe], () => null);
-    expect(result).toEqual([]);
-  });
-
-  it("should skip recipes without ingredients (from API)", () => {
-    const recipe = createMockRecipe({
-      id: null,
-      slug: "recipe-without-ingredients",
-      name: null,
-      ingredients: [],
+  describe("empty recipes", () => {
+    it("should handle empty recipes list", async () => {
+      const result = await consolidateRecipes([]);
+      expect(result).toEqual([]);
     });
 
-    const result = consolidateRecipesCoreLogic([recipe], () => null);
-    expect(result).toEqual([]);
+    it("should skip recipes with neither id nor slug", async () => {
+      const recipe = createMockRecipe({
+        id: null,
+        name: "Test Recipe",
+        ingredients: [ing1],
+      });
+      recipe.id = null;
+      recipe.slug = undefined;
+
+      const result = await consolidateRecipes([recipe]);
+      expect(result).toEqual([]);
+    });
+
+    it("should skip recipes with empty id and empty slug", async () => {
+      const recipe = createMockRecipe({
+        id: null,
+        slug: "",
+        name: "Empty Slug Recipe",
+        ingredients: [ing3],
+      });
+
+      const result = await consolidateRecipes([recipe]);
+      expect(result).toEqual([]);
+    });
   });
 
   describe("same day multiple meals", () => {
-    it("should handle multiple different recipes from same day", () => {
+    it("should handle multiple different recipes from same day", async () => {
       const recipe1 = createMockRecipe({
         id: "id-1",
         slug: "recipe-1",
@@ -167,7 +87,7 @@ describe("consolidateRecipesCoreLogic", () => {
         ingredients: [ing3],
       });
 
-      const result = consolidateRecipesCoreLogic([recipe1, recipe2], () => null);
+      const result = await consolidateRecipes([recipe1, recipe2]);
 
       expect(result.length).toBe(2);
       expect(result[0].recipeName).toBe("Recipe 1");
@@ -176,7 +96,7 @@ describe("consolidateRecipesCoreLogic", () => {
       expect(result[1].recipeScale).toBe(1);
     });
 
-    it("should handle mixed complete and incomplete recipes", () => {
+    it("should handle mixed complete and incomplete recipes", async () => {
       const completeRecipe = createMockRecipe({
         id: "id-complete",
         slug: "complete-recipe",
@@ -200,12 +120,14 @@ describe("consolidateRecipesCoreLogic", () => {
 
       const mockGetRecipe = vi.fn((key: string) => {
         if (key === "incomplete-recipe" || key === "id-incomplete") {
-          return fullRecipeData;
+          return Promise.resolve(fullRecipeData);
         }
-        return null;
+        return Promise.resolve(null);
       });
 
-      const result = consolidateRecipesCoreLogic([completeRecipe, incompleteRecipe], mockGetRecipe);
+      const result = await consolidateRecipes([completeRecipe, incompleteRecipe], {
+        getRecipe: mockGetRecipe,
+      });
 
       expect(result.length).toBe(2);
       expect(result[0].recipeName).toBe("Complete Recipe");
@@ -214,7 +136,7 @@ describe("consolidateRecipesCoreLogic", () => {
   });
 
   describe("empty meals", () => {
-    it("should filter out recipes without id or slug", () => {
+    it("should filter out recipes without id or slug", async () => {
       const validRecipe = createMockRecipe({
         id: "id-1",
         slug: "recipe-1",
@@ -224,7 +146,6 @@ describe("consolidateRecipesCoreLogic", () => {
 
       const invalidRecipe1 = createMockRecipe({
         id: null,
-        slug: undefined,
         name: "No Id or Slug",
         ingredients: [ing2],
       });
@@ -238,13 +159,13 @@ describe("consolidateRecipesCoreLogic", () => {
         ingredients: [ing3],
       });
 
-      const result = consolidateRecipesCoreLogic([validRecipe, invalidRecipe1, invalidRecipe2], () => null);
+      const result = await consolidateRecipes([validRecipe, invalidRecipe1, invalidRecipe2]);
 
       expect(result.length).toBe(1);
       expect(result[0].recipeName).toBe("Valid Recipe");
     });
 
-    it("should filter out recipes without ingredients", () => {
+    it("should filter out recipes without ingredients", async () => {
       const recipeWithIngredients = createMockRecipe({
         id: "id-with-ingredients",
         slug: "recipe-with-ingredients",
@@ -259,15 +180,39 @@ describe("consolidateRecipesCoreLogic", () => {
         ingredients: [],
       });
 
-      const result = consolidateRecipesCoreLogic([recipeWithIngredients, recipeWithoutIngredients], () => null);
+      const result = await consolidateRecipes([recipeWithIngredients, recipeWithoutIngredients]);
 
       expect(result.length).toBe(1);
       expect(result[0].recipeName).toBe("Has Ingredients");
     });
+
+    it("should filter out recipes whose API returns no ingredients", async () => {
+      const incompleteRecipe = createMockRecipe({
+        id: null,
+        slug: "incomplete-recipe",
+        name: null,
+        ingredients: [],
+      });
+
+      const emptyRecipeData: Recipe = {
+        id: "id-empty",
+        slug: "incomplete-recipe",
+        name: "Empty Recipe",
+        recipeIngredient: [],
+      };
+
+      const mockGetRecipe = vi.fn(() => Promise.resolve(emptyRecipeData));
+
+      const result = await consolidateRecipes([incompleteRecipe], {
+        getRecipe: mockGetRecipe,
+      });
+
+      expect(result.length).toBe(0);
+    });
   });
 
   describe("duplicate recipes", () => {
-    it("should merge duplicate recipes using id as key", () => {
+    it("should merge duplicate recipes using id as key", async () => {
       const recipe1 = createMockRecipe({
         id: "id-1",
         slug: "recipe-1",
@@ -281,14 +226,14 @@ describe("consolidateRecipesCoreLogic", () => {
         ingredients: [ing1],
       });
 
-      const result = consolidateRecipesCoreLogic([recipe1, recipe2], () => null);
+      const result = await consolidateRecipes([recipe1, recipe2]);
 
       expect(result.length).toBe(1);
       expect(result[0].recipeName).toBe("Recipe 1");
       expect(result[0].recipeScale).toBe(2);
     });
 
-    it("should merge duplicate recipes using slug as key when id is null", () => {
+    it("should merge duplicate recipes using slug as key when id is null", async () => {
       const recipe1 = createMockRecipe({
         id: null,
         slug: "recipe-slug",
@@ -310,16 +255,18 @@ describe("consolidateRecipesCoreLogic", () => {
         recipeIngredient: [ing1, ing2],
       };
 
-      const mockGetRecipe = vi.fn(() => fullRecipeData);
+      const mockGetRecipe = vi.fn(() => Promise.resolve(fullRecipeData));
 
-      const result = consolidateRecipesCoreLogic([recipe1, recipe2], mockGetRecipe);
+      const result = await consolidateRecipes([recipe1, recipe2], {
+        getRecipe: mockGetRecipe,
+      });
 
       expect(result.length).toBe(1);
       expect(result[0].recipeName).toBe("Full Recipe");
       expect(result[0].recipeScale).toBe(2);
     });
 
-    it("should merge duplicate recipes when only first needs API lookup", () => {
+    it("should merge duplicate recipes when only first needs API lookup", async () => {
       const incompleteRecipe = createMockRecipe({
         id: null,
         slug: "shared-slug",
@@ -343,126 +290,60 @@ describe("consolidateRecipesCoreLogic", () => {
 
       const mockGetRecipe = vi.fn((key: string) => {
         if (key === "shared-slug" || key === "actual-id") {
-          return fullRecipeData;
+          return Promise.resolve(fullRecipeData);
         }
-        return null;
+        return Promise.resolve(null);
       });
 
-      const result = consolidateRecipesCoreLogic([incompleteRecipe, completeRecipe], mockGetRecipe);
+      const result = await consolidateRecipes([incompleteRecipe, completeRecipe], {
+        getRecipe: mockGetRecipe,
+      });
 
       expect(result.length).toBe(1);
       expect(result[0].recipeScale).toBe(2);
     });
 
-    it("should merge multiple duplicates correctly", () => {
+    it("should merge multiple duplicates correctly", async () => {
       const recipes: RecipeWithScale[] = [];
       for (let i = 0; i < 5; i++) {
-        recipes.push(createMockRecipe({
-          id: "duplicate-id",
-          slug: "duplicate-slug",
-          name: "Duplicate Recipe",
-          ingredients: [ing1],
-        }));
+        recipes.push(
+          createMockRecipe({
+            id: "duplicate-id",
+            slug: "duplicate-slug",
+            name: "Duplicate Recipe",
+            ingredients: [ing1],
+          })
+        );
       }
 
-      const result = consolidateRecipesCoreLogic(recipes, () => null);
+      const result = await consolidateRecipes(recipes);
 
       expect(result.length).toBe(1);
       expect(result[0].recipeScale).toBe(5);
     });
-  });
 
-  describe("only id or only slug", () => {
-    it("should handle recipe with only id (no slug)", () => {
-      const recipe = createMockRecipe({
-        id: "only-id",
-        slug: undefined,
-        name: "Only ID Recipe",
+    it("should merge recipes with same id even if slug differs", async () => {
+      const recipe1 = createMockRecipe({
+        id: "same-id",
+        slug: "slug-1",
+        name: "Recipe 1",
         ingredients: [ing1],
       });
-      recipe.slug = undefined;
 
-      const result = consolidateRecipesCoreLogic([recipe], () => null);
+      const recipe2 = createMockRecipe({
+        id: "same-id",
+        slug: "slug-2",
+        name: "Recipe 2",
+        ingredients: [ing2],
+      });
+
+      const result = await consolidateRecipes([recipe1, recipe2]);
 
       expect(result.length).toBe(1);
-      expect(result[0].recipeName).toBe("Only ID Recipe");
-      expect(result[0].recipeScale).toBe(1);
+      expect(result[0].recipeScale).toBe(2);
     });
 
-    it("should handle recipe with only slug (no id)", () => {
-      const recipe = createMockRecipe({
-        id: null,
-        slug: "only-slug",
-        name: "Only Slug Recipe",
-        ingredients: [ing1, ing2],
-      });
-
-      const result = consolidateRecipesCoreLogic([recipe], () => null);
-
-      expect(result.length).toBe(1);
-      expect(result[0].recipeName).toBe("Only Slug Recipe");
-    });
-
-    it("should use slug as lookup key when id is not available", () => {
-      const recipe = createMockRecipe({
-        id: null,
-        slug: "lookup-by-slug",
-        name: null,
-        ingredients: [],
-      });
-
-      const fullRecipeData: Recipe = {
-        id: "fetched-id",
-        slug: "lookup-by-slug",
-        name: "Fetched Recipe",
-        recipeIngredient: [ing1, ing2, ing3],
-      };
-
-      const mockGetRecipe = vi.fn((key: string) => {
-        if (key === "lookup-by-slug") {
-          return fullRecipeData;
-        }
-        return null;
-      });
-
-      const result = consolidateRecipesCoreLogic([recipe], mockGetRecipe);
-
-      expect(result.length).toBe(1);
-      expect(result[0].recipeName).toBe("Fetched Recipe");
-      expect(mockGetRecipe).toHaveBeenCalledWith("lookup-by-slug");
-    });
-
-    it("should use id as lookup key when slug is not available", () => {
-      const recipe = createMockRecipe({
-        id: "lookup-by-id",
-        slug: undefined,
-        name: null,
-        ingredients: [],
-      });
-      recipe.slug = undefined;
-
-      const fullRecipeData: Recipe = {
-        id: "lookup-by-id",
-        slug: "fetched-slug",
-        name: "Fetched By ID",
-        recipeIngredient: [ing1],
-      };
-
-      const mockGetRecipe = vi.fn((key: string) => {
-        if (key === "lookup-by-id") {
-          return fullRecipeData;
-        }
-        return null;
-      });
-
-      const result = consolidateRecipesCoreLogic([recipe], mockGetRecipe);
-
-      expect(result.length).toBe(1);
-      expect(result[0].recipeName).toBe("Fetched By ID");
-      expect(mockGetRecipe).toHaveBeenCalledWith("lookup-by-id");
-    });
-
-    it("should merge recipes with same slug even if one has id and one doesn't", () => {
+    it("should merge recipes with same slug even if one has id and one doesn't", async () => {
       const recipeWithId = createMockRecipe({
         id: "shared-id",
         slug: "shared-slug",
@@ -486,58 +367,153 @@ describe("consolidateRecipesCoreLogic", () => {
 
       const mockGetRecipe = vi.fn((key: string) => {
         if (key === "shared-slug" || key === "shared-id") {
-          return fullRecipeData;
+          return Promise.resolve(fullRecipeData);
         }
-        return null;
+        return Promise.resolve(null);
       });
 
-      const result = consolidateRecipesCoreLogic([recipeWithId, recipeWithoutId], mockGetRecipe);
+      const result = await consolidateRecipes([recipeWithId, recipeWithoutId], {
+        getRecipe: mockGetRecipe,
+      });
 
       expect(result.length).toBe(1);
       expect(result[0].recipeScale).toBe(2);
     });
   });
 
+  describe("only id or only slug", () => {
+    it("should handle recipe with only id (no slug)", async () => {
+      const recipe = createMockRecipe({
+        id: "only-id",
+        name: "Only ID Recipe",
+        ingredients: [ing1],
+      });
+      recipe.slug = undefined;
+
+      const result = await consolidateRecipes([recipe]);
+
+      expect(result.length).toBe(1);
+      expect(result[0].recipeName).toBe("Only ID Recipe");
+      expect(result[0].recipeScale).toBe(1);
+    });
+
+    it("should handle recipe with only slug (no id)", async () => {
+      const recipe = createMockRecipe({
+        id: null,
+        slug: "only-slug",
+        name: "Only Slug Recipe",
+        ingredients: [ing1, ing2],
+      });
+
+      const result = await consolidateRecipes([recipe]);
+
+      expect(result.length).toBe(1);
+      expect(result[0].recipeName).toBe("Only Slug Recipe");
+    });
+
+    it("should use slug as lookup key when id is not available", async () => {
+      const recipe = createMockRecipe({
+        id: null,
+        slug: "lookup-by-slug",
+        name: null,
+        ingredients: [],
+      });
+
+      const fullRecipeData: Recipe = {
+        id: "fetched-id",
+        slug: "lookup-by-slug",
+        name: "Fetched Recipe",
+        recipeIngredient: [ing1, ing2, ing3],
+      };
+
+      const mockGetRecipe = vi.fn((key: string) => {
+        if (key === "lookup-by-slug") {
+          return Promise.resolve(fullRecipeData);
+        }
+        return Promise.resolve(null);
+      };
+
+      const result = await consolidateRecipes([recipe], {
+        getRecipe: mockGetRecipe,
+      });
+
+      expect(result.length).toBe(1);
+      expect(result[0].recipeName).toBe("Fetched Recipe");
+      expect(mockGetRecipe).toHaveBeenCalledWith("lookup-by-slug");
+    });
+
+    it("should use id as lookup key when slug is not available", async () => {
+      const recipe = createMockRecipe({
+        id: "lookup-by-id",
+        name: null,
+        ingredients: [],
+      });
+      recipe.slug = undefined;
+
+      const fullRecipeData: Recipe = {
+        id: "lookup-by-id",
+        slug: "fetched-slug",
+        name: "Fetched By ID",
+        recipeIngredient: [ing1],
+      };
+
+      const mockGetRecipe = vi.fn((key: string) => {
+        if (key === "lookup-by-id") {
+          return Promise.resolve(fullRecipeData);
+        }
+        return Promise.resolve(null);
+      });
+
+      const result = await consolidateRecipes([recipe], {
+        getRecipe: mockGetRecipe,
+      });
+
+      expect(result.length).toBe(1);
+      expect(result[0].recipeName).toBe("Fetched By ID");
+      expect(mockGetRecipe).toHaveBeenCalledWith("lookup-by-id");
+    });
+  });
+
   describe("recipe sections and scale", () => {
-    it("should preserve recipe scale for single recipe", () => {
+    it("should preserve recipe scale for single recipe", async () => {
       const recipe = createMockRecipe({
         id: "id-1",
         slug: "recipe-1",
         name: "Scaled Recipe",
         ingredients: [ing1],
+        scale: 2.5,
       });
-      recipe.scale = 2.5;
 
-      const result = consolidateRecipesCoreLogic([recipe], () => null);
+      const result = await consolidateRecipes([recipe]);
 
       expect(result.length).toBe(1);
       expect(result[0].recipeScale).toBe(2.5);
     });
 
-    it("should accumulate scale when merging duplicates", () => {
+    it("should accumulate scale when merging duplicates", async () => {
       const recipe1 = createMockRecipe({
         id: "id-1",
         slug: "recipe-1",
         name: "Recipe",
         ingredients: [ing1],
+        scale: 1.5,
       });
-      recipe1.scale = 1.5;
 
       const recipe2 = createMockRecipe({
         id: "id-1",
         slug: "recipe-1",
         name: "Recipe",
         ingredients: [ing1],
+        scale: 2,
       });
-      recipe2.scale = 2;
 
-      const result = consolidateRecipesCoreLogic([recipe1, recipe2], () => null);
+      const result = await consolidateRecipes([recipe1, recipe2]);
 
       expect(result.length).toBe(1);
       expect(result[0].recipeScale).toBe(3.5);
     });
 
-    it("should generate correct ingredient sections", () => {
+    it("should generate correct ingredient sections", async () => {
       const titledIng1: RecipeIngredient = {
         ...ing1,
         title: "Main Ingredients",
@@ -558,7 +534,7 @@ describe("consolidateRecipesCoreLogic", () => {
         ingredients: [titledIng1, titledIng2, titledIng3],
       });
 
-      const result = consolidateRecipesCoreLogic([recipe], () => null);
+      const result = await consolidateRecipes([recipe]);
 
       expect(result.length).toBe(1);
       expect(result[0].ingredientSections.length).toBe(2);
@@ -568,7 +544,7 @@ describe("consolidateRecipesCoreLogic", () => {
       expect(result[0].ingredientSections[1].ingredients.length).toBe(1);
     });
 
-    it("should preserve recipeId and recipeName", () => {
+    it("should preserve recipeId and recipeName", async () => {
       const recipe = createMockRecipe({
         id: "test-id-123",
         slug: "test-slug",
@@ -576,11 +552,236 @@ describe("consolidateRecipesCoreLogic", () => {
         ingredients: [ing1],
       });
 
-      const result = consolidateRecipesCoreLogic([recipe], () => null);
+      const result = await consolidateRecipes([recipe]);
 
       expect(result.length).toBe(1);
       expect(result[0].recipeId).toBe("test-id-123");
       expect(result[0].recipeName).toBe("Test Recipe Name");
     });
+
+    it("should use fetched recipeId from API", async () => {
+      const incompleteRecipe = createMockRecipe({
+        id: null,
+        slug: "incomplete-slug",
+        name: null,
+        ingredients: [],
+      });
+
+      const fullRecipeData: Recipe = {
+        id: "api-id",
+        slug: "incomplete-slug",
+        name: "API Recipe",
+        recipeIngredient: [ing1],
+      };
+
+      const mockGetRecipe = vi.fn(() => Promise.resolve(fullRecipeData));
+
+      const result = await consolidateRecipes([incompleteRecipe], {
+        getRecipe: mockGetRecipe,
+      });
+
+      expect(result.length).toBe(1);
+      expect(result[0].recipeId).toBe("api-id");
+      expect(result[0].recipeName).toBe("API Recipe");
+    });
+  });
+
+  describe("day menu integration", () => {
+    it("should handle typical day menu: 3 meals with different recipes", async () => {
+      const breakfastRecipe = createMockRecipe({
+        id: "breakfast-id",
+        slug: "oatmeal",
+        name: "Oatmeal",
+        ingredients: [createMockIngredient("Oats", 1), createMockIngredient("Milk", 2)],
+      });
+
+      const lunchRecipe = createMockRecipe({
+        id: "lunch-id",
+        slug: "salad",
+        name: "Salad",
+        ingredients: [createMockIngredient("Lettuce", 1), createMockIngredient("Tomatoes", 3)],
+      });
+
+      const dinnerRecipe = createMockRecipe({
+        id: "dinner-id",
+        slug: "pasta",
+        name: "Pasta",
+        ingredients: [createMockIngredient("Noodles", 2), createMockIngredient("Sauce", 1)],
+      });
+
+      const result = await consolidateRecipes([breakfastRecipe, lunchRecipe, dinnerRecipe]);
+
+      expect(result.length).toBe(3);
+      expect(result.map((r) => r.recipeName)).toContain("Oatmeal");
+      expect(result.map((r) => r.recipeName)).toContain("Salad");
+      expect(result.map((r) => r.recipeName)).toContain("Pasta");
+    });
+
+    it("should handle day menu with duplicate recipes (e.g., two pasta for lunch and dinner)", async () => {
+      const breakfastRecipe = createMockRecipe({
+        id: "breakfast-id",
+        slug: "eggs",
+        name: "Eggs",
+        ingredients: [createMockIngredient("Eggs", 2)],
+      });
+
+      const lunchPasta = createMockRecipe({
+        id: "pasta-id",
+        slug: "pasta",
+        name: "Pasta",
+        ingredients: [createMockIngredient("Noodles", 2), createMockIngredient("Sauce", 1)],
+      });
+
+      const dinnerPasta = createMockRecipe({
+        id: "pasta-id",
+        slug: "pasta",
+        name: "Pasta",
+        ingredients: [createMockIngredient("Noodles", 2), createMockIngredient("Sauce", 1)],
+      });
+
+      const result = await consolidateRecipes([breakfastRecipe, lunchPasta, dinnerPasta]);
+
+      expect(result.length).toBe(2);
+
+      const pastaSection = result.find((r) => r.recipeName === "Pasta");
+      expect(pastaSection).toBeDefined();
+      expect(pastaSection?.recipeScale).toBe(2);
+
+      const eggsSection = result.find((r) => r.recipeName === "Eggs");
+      expect(eggsSection).toBeDefined();
+      expect(eggsSection?.recipeScale).toBe(1);
+    });
+
+    it("should handle day menu with mixed complete and incomplete recipe data", async () => {
+      const completeRecipe = createMockRecipe({
+        id: "complete-id",
+        slug: "complete-recipe",
+        name: "Complete Recipe",
+        ingredients: [createMockIngredient("Ingredient A", 1)],
+      });
+
+      const incompleteRecipe1 = createMockRecipe({
+        id: null,
+        slug: "incomplete-1",
+        name: null,
+        ingredients: [],
+      });
+
+      const incompleteRecipe2 = createMockRecipe({
+        id: null,
+        slug: "incomplete-2",
+        name: null,
+        ingredients: [],
+      });
+
+      const recipeData1: Recipe = {
+        id: "api-id-1",
+        slug: "incomplete-1",
+        name: "From API 1",
+        recipeIngredient: [createMockIngredient("API Ingredient 1", 2)],
+      };
+
+      const recipeData2: Recipe = {
+        id: "api-id-2",
+        slug: "incomplete-2",
+        name: "From API 2",
+        recipeIngredient: [createMockIngredient("API Ingredient 2", 3)],
+      };
+
+      const mockGetRecipe = vi.fn((key: string) => {
+        if (key === "incomplete-1" || key === "api-id-1") {
+          return Promise.resolve(recipeData1);
+        }
+        if (key === "incomplete-2" || key === "api-id-2") {
+          return Promise.resolve(recipeData2);
+        }
+        return Promise.resolve(null);
+      });
+
+      const result = await consolidateRecipes([completeRecipe, incompleteRecipe1, incompleteRecipe2], {
+        getRecipe: mockGetRecipe,
+      });
+
+      expect(result.length).toBe(3);
+      expect(result.map((r) => r.recipeName)).toContain("Complete Recipe");
+      expect(result.map((r) => r.recipeName)).toContain("From API 1");
+      expect(result.map((r) => r.recipeName)).toContain("From API 2");
+    });
+
+    it("should handle day menu with empty meals filtered out", async () => {
+      const validRecipe = createMockRecipe({
+        id: "valid-id",
+        slug: "valid-recipe",
+        name: "Valid Recipe",
+        ingredients: [createMockIngredient("Valid Ingredient", 1)],
+      });
+
+      const emptyMeal1 = createMockRecipe({
+        id: null,
+        name: "Empty Meal 1",
+        ingredients: [createMockIngredient("No ID", 1)],
+      });
+      emptyMeal1.id = null;
+      emptyMeal1.slug = undefined;
+
+      const emptyMeal2 = createMockRecipe({
+        id: null,
+        slug: "",
+        name: "Empty Meal 2",
+        ingredients: [createMockIngredient("No Slug", 1)],
+      });
+
+      const result = await consolidateRecipes([validRecipe, emptyMeal1, emptyMeal2]);
+
+      expect(result.length).toBe(1);
+      expect(result[0].recipeName).toBe("Valid Recipe");
+    });
+  });
+});
+
+describe("buildIngredientSections", () => {
+  it("should handle empty ingredients", () => {
+    const result = buildIngredientSections([]);
+    expect(result).toEqual([]);
+  });
+
+  it("should group ingredients by title", () => {
+    const ing1: ShoppingListIngredient = {
+      checked: true,
+      ingredient: { note: "A", quantity: 1, title: "Section 1" } as RecipeIngredient,
+    };
+    const ing2: ShoppingListIngredient = {
+      checked: true,
+      ingredient: { note: "B", quantity: 2, title: "Section 1" } as RecipeIngredient,
+    };
+    const ing3: ShoppingListIngredient = {
+      checked: true,
+      ingredient: { note: "C", quantity: 3, title: "Section 2" } as RecipeIngredient,
+    };
+
+    const result = buildIngredientSections([ing1, ing2, ing3]);
+
+    expect(result.length).toBe(2);
+    expect(result[0].sectionName).toBe("Section 1");
+    expect(result[0].ingredients.length).toBe(2);
+    expect(result[1].sectionName).toBe("Section 2");
+    expect(result[1].ingredients.length).toBe(1);
+  });
+
+  it("should handle ingredients without title", () => {
+    const ing1: ShoppingListIngredient = {
+      checked: true,
+      ingredient: { note: "A", quantity: 1 } as RecipeIngredient,
+    };
+    const ing2: ShoppingListIngredient = {
+      checked: true,
+      ingredient: { note: "B", quantity: 2 } as RecipeIngredient,
+    };
+
+    const result = buildIngredientSections([ing1, ing2]);
+
+    expect(result.length).toBe(1);
+    expect(result[0].sectionName).toBe("");
+    expect(result[0].ingredients.length).toBe(2);
   });
 });
