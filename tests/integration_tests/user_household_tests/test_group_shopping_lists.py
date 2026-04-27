@@ -1350,3 +1350,152 @@ def test_bulk_modify_shopping_list_items_updates_shopping_list(
     )
     assert updated_list and updated_list.updated_at
     assert updated_list.updated_at > last_update_at
+
+
+def test_shopping_lists_add_recipes_with_duplicates(
+    api_client: TestClient,
+    unique_user: TestUser,
+    shopping_lists: list[ShoppingListOut],
+    recipes_ingredient_only: list[Recipe],
+):
+    """
+    Test adding the same recipe multiple times in a single bulk request (simulating multiple meal entries for the same day).
+    This tests the scenario where a recipe is added multiple times in one day's meal plan.
+    """
+    sample_list = random.choice(shopping_lists)
+    recipe = recipes_ingredient_only[0]
+    expected_ingredients_count = len(recipe.recipe_ingredient)
+
+    recipes_post_data = utils.jsonify(
+        [
+            ShoppingListAddRecipeParamsBulk(recipe_id=recipe.id).model_dump(),
+            ShoppingListAddRecipeParamsBulk(recipe_id=recipe.id).model_dump(),
+            ShoppingListAddRecipeParamsBulk(recipe_id=recipe.id).model_dump(),
+        ]
+    )
+
+    response = api_client.post(
+        api_routes.households_shopping_lists_item_id_recipe(sample_list.id),
+        json=recipes_post_data,
+        headers=unique_user.token,
+    )
+    assert response.status_code == 200
+
+    response = api_client.get(
+        api_routes.households_shopping_lists_item_id(sample_list.id),
+        headers=unique_user.token,
+    )
+    as_json = utils.assert_deserialize(response, 200)
+
+    assert len(as_json["listItems"]) == expected_ingredients_count
+
+    for item in as_json["listItems"]:
+        known_ingredient = next(
+            (ing for ing in recipe.recipe_ingredient if ing.note == item["note"]),
+            None,
+        )
+        assert known_ingredient is not None
+        assert item["quantity"] == (known_ingredient.quantity or 0) * 3
+
+    refs = as_json["recipeReferences"]
+    assert len(refs) == 1
+    assert refs[0]["recipeId"] == str(recipe.id)
+    assert refs[0]["recipeQuantity"] == 3
+
+
+def test_shopping_lists_add_recipes_to_different_lists(
+    api_client: TestClient,
+    unique_user: TestUser,
+    shopping_lists: list[ShoppingListOut],
+    recipes_ingredient_only: list[Recipe],
+):
+    """
+    Test adding recipes to different shopping lists.
+    This tests the scenario where user selects different shopping lists for different days.
+    """
+    assert len(shopping_lists) >= 2
+    list1, list2 = shopping_lists[0], shopping_lists[1]
+    recipe1, recipe2 = recipes_ingredient_only[0], recipes_ingredient_only[1]
+
+    response = api_client.post(
+        api_routes.households_shopping_lists_item_id_recipe(list1.id),
+        json=utils.jsonify([ShoppingListAddRecipeParamsBulk(recipe_id=recipe1.id).model_dump()]),
+        headers=unique_user.token,
+    )
+    assert response.status_code == 200
+
+    response = api_client.post(
+        api_routes.households_shopping_lists_item_id_recipe(list2.id),
+        json=utils.jsonify([ShoppingListAddRecipeParamsBulk(recipe_id=recipe2.id).model_dump()]),
+        headers=unique_user.token,
+    )
+    assert response.status_code == 200
+
+    response = api_client.get(
+        api_routes.households_shopping_lists_item_id(list1.id),
+        headers=unique_user.token,
+    )
+    list1_data = utils.assert_deserialize(response, 200)
+    assert len(list1_data["listItems"]) == len(recipe1.recipe_ingredient)
+    assert len(list1_data["recipeReferences"]) == 1
+    assert list1_data["recipeReferences"][0]["recipeId"] == str(recipe1.id)
+
+    response = api_client.get(
+        api_routes.households_shopping_lists_item_id(list2.id),
+        headers=unique_user.token,
+    )
+    list2_data = utils.assert_deserialize(response, 200)
+    assert len(list2_data["listItems"]) == len(recipe2.recipe_ingredient)
+    assert len(list2_data["recipeReferences"]) == 1
+    assert list2_data["recipeReferences"][0]["recipeId"] == str(recipe2.id)
+
+
+def test_shopping_lists_add_recipes_with_mixed_recipes(
+    api_client: TestClient,
+    unique_user: TestUser,
+    shopping_lists: list[ShoppingListOut],
+    recipes_ingredient_only: list[Recipe],
+):
+    """
+    Test adding a mix of recipes: multiple different recipes and some duplicates.
+    This simulates a day's meal plan with multiple meal entries, some sharing the same recipe.
+    """
+    sample_list = random.choice(shopping_lists)
+    recipe1, recipe2 = recipes_ingredient_only[0], recipes_ingredient_only[1]
+    all_ingredients = [
+        *recipe1.recipe_ingredient,
+        *recipe1.recipe_ingredient,
+        *recipe2.recipe_ingredient,
+    ]
+
+    recipes_post_data = utils.jsonify(
+        [
+            ShoppingListAddRecipeParamsBulk(recipe_id=recipe1.id).model_dump(),
+            ShoppingListAddRecipeParamsBulk(recipe_id=recipe1.id).model_dump(),
+            ShoppingListAddRecipeParamsBulk(recipe_id=recipe2.id).model_dump(),
+        ]
+    )
+
+    response = api_client.post(
+        api_routes.households_shopping_lists_item_id_recipe(sample_list.id),
+        json=recipes_post_data,
+        headers=unique_user.token,
+    )
+    assert response.status_code == 200
+
+    response = api_client.get(
+        api_routes.households_shopping_lists_item_id(sample_list.id),
+        headers=unique_user.token,
+    )
+    as_json = utils.assert_deserialize(response, 200)
+
+    unique_ingredient_notes = {ing.note for ing in all_ingredients}
+    assert len(as_json["listItems"]) == len(unique_ingredient_notes)
+
+    refs = as_json["recipeReferences"]
+    assert len(refs) == 2
+    refs_by_id = {ref["recipeId"]: ref for ref in refs}
+    assert str(recipe1.id) in refs_by_id
+    assert str(recipe2.id) in refs_by_id
+    assert refs_by_id[str(recipe1.id)]["recipeQuantity"] == 2
+    assert refs_by_id[str(recipe2.id)]["recipeQuantity"] == 1
