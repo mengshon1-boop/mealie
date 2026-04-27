@@ -55,6 +55,14 @@
             :return-object="false"
             :rules="[requiredRule]"
           />
+          <v-number-input
+            v-if="newMeal.recipeId"
+            v-model.number="newMeal.scale"
+            :label="$t('meal-plan.recipe-scale')"
+            :min="0.1"
+            :step="0.5"
+            class="mt-2"
+          />
           <template v-else>
             <v-text-field v-model="newMeal.title" :rules="[requiredRule]" :label="$t('meal-plan.meal-title')" />
             <v-textarea v-model="newMeal.text" rows="2" :label="$t('meal-plan.meal-note')" />
