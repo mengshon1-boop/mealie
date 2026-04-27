@@ -388,8 +388,7 @@ async function consolidateRecipesIntoSections(recipes: RecipeWithScale[]) {
       }
     });
 
-    const finalKey = recipeData.id || recipeKey;
-    recipeSectionMap.set(finalKey, {
+    recipeSectionMap.set(recipeKey, {
       recipeId: recipeData.id,
       recipeName: recipeData.name,
       recipeScale: recipeData.scale,
