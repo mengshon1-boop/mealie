@@ -338,12 +338,13 @@ async function consolidateRecipesIntoSections(recipes: RecipeWithScale[]) {
   }
 
   for (const recipe of recipes) {
-    if (!recipe.slug) {
+    const recipeKey = recipe.id || recipe.slug || "";
+    if (!recipeKey) {
       continue;
     }
 
-    if (recipeSectionMap.has(recipe.slug)) {
-      const existingSection = recipeSectionMap.get(recipe.slug);
+    if (recipeSectionMap.has(recipeKey)) {
+      const existingSection = recipeSectionMap.get(recipeKey);
       if (existingSection) {
         existingSection.recipeScale += recipe.scale;
       }
@@ -353,7 +354,11 @@ async function consolidateRecipesIntoSections(recipes: RecipeWithScale[]) {
     // Create a local copy to avoid mutating props
     let recipeData = { ...recipe };
     if (!(recipeData.id && recipeData.name && recipeData.recipeIngredient)) {
-      const { data } = await api.recipes.getOne(recipeData.slug);
+      const lookupKey = recipeData.slug || recipeData.id;
+      if (!lookupKey) {
+        continue;
+      }
+      const { data } = await api.recipes.getOne(lookupKey);
       if (!data?.recipeIngredient?.length) {
         continue;
       }
@@ -383,7 +388,7 @@ async function consolidateRecipesIntoSections(recipes: RecipeWithScale[]) {
       }
     });
 
-    recipeSectionMap.set(recipe.slug, {
+    recipeSectionMap.set(recipeKey, {
       recipeId: recipeData.id,
       recipeName: recipeData.name,
       recipeScale: recipeData.scale,
