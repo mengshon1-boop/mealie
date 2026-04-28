@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException, status
 from slugify import slugify
 
+from mealie.core import exceptions
 from mealie.core.root_logger import get_logger
 from mealie.lang.providers import Translator
 from mealie.pkgs import cache
@@ -20,6 +21,23 @@ class ParserErrors(StrEnum):
     BAD_RECIPE_DATA = "BAD_RECIPE_DATA"
     NO_RECIPE_DATA = "NO_RECIPE_DATA"
     CONNECTION_ERROR = "CONNECTION_ERROR"
+
+
+def _validate_recipe_data(recipe: Recipe) -> None:
+    """Validate that the recipe has all required fields.
+
+    Args:
+        recipe: The Recipe object to validate
+
+    Raises:
+        MissingRequiredFieldError: If name is missing or empty
+        EmptyIngredientsError: If ingredients list is empty
+    """
+    if not recipe.name or recipe.name.strip() == "":
+        raise exceptions.MissingRequiredFieldError("name", "Recipe title is required")
+
+    if not recipe.recipe_ingredient or len(recipe.recipe_ingredient) == 0:
+        raise exceptions.EmptyIngredientsError("Ingredients list cannot be empty")
 
 
 async def create_from_html(
@@ -38,6 +56,12 @@ async def create_from_html(
 
     Returns:
         Recipe: Recipe Object
+
+    Raises:
+        HTTPException: If URL is invalid or no recipe data can be scraped
+        MissingRequiredFieldError: If required fields (like name) are missing
+        EmptyIngredientsError: If ingredients list is empty
+        ImageDownloadError: If image download fails
     """
     scraper = RecipeScraper(translator)
 
@@ -51,6 +75,8 @@ async def create_from_html(
 
     if not new_recipe:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, {"details": ParserErrors.BAD_RECIPE_DATA.value})
+
+    _validate_recipe_data(new_recipe)
 
     new_recipe.id = uuid4()
     logger = get_logger()
@@ -67,17 +93,10 @@ async def create_from_html(
                 await on_progress(translator.t("recipe.create-progress.downloading-image"))
             await recipe_data_service.scrape_image(new_recipe.image)  # type: ignore
 
-        if new_recipe.name is None:
-            new_recipe.name = "Untitled"
-
         new_recipe.slug = slugify(new_recipe.name)
         new_recipe.image = cache.new_key(4)
     except Exception as e:
         recipe_data_service.logger.exception(f"Error Scraping Image: {e}")
-        new_recipe.image = "no image"
-
-    if new_recipe.name is None or new_recipe.name == "":
-        new_recipe.name = f"No Recipe Name Found - {uuid4()!s}"
-        new_recipe.slug = slugify(new_recipe.name)
+        raise exceptions.ImageDownloadError(f"Failed to download recipe image: {str(e)}") from e
 
     return new_recipe, extras
