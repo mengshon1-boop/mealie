@@ -115,6 +115,36 @@ class RecipeController(BaseRecipeController):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=ErrorResponse.respond(message="Unable to generate recipe slug"),
             )
+        elif thrownType == exceptions.ScraperError:
+            self.logger.error(f"Scraper Error: {ex.message}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorResponse.respond(message=ex.message),
+            )
+        elif thrownType == exceptions.MissingRequiredFieldError:
+            self.logger.error(f"Missing Required Field: {ex.field_name}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorResponse.respond(message=ex.message),
+            )
+        elif thrownType == exceptions.EmptyIngredientsError:
+            self.logger.error(f"Empty Ingredients Error: {ex.message}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorResponse.respond(message=ex.message),
+            )
+        elif thrownType == exceptions.ImageDownloadError:
+            self.logger.error(f"Image Download Error: {ex.message}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorResponse.respond(message=ex.message),
+            )
+        elif thrownType == exceptions.DuplicateRecipeError:
+            self.logger.error(f"Duplicate Recipe Error: {ex.message}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorResponse.respond(message=ex.message),
+            )
         else:
             self.logger.error("Unknown Error on recipe controller action")
             self.logger.exception(ex)
@@ -232,9 +262,10 @@ class RecipeController(BaseRecipeController):
                 )
             except Exception as e:
                 self.logger.exception("Error in streaming recipe creation")
+                error_message = str(e) if str(e) else e.__class__.__name__
                 await queue.put(
                     ServerSentEvent(
-                        data=SSEDataEventMessage(message=e.__class__.__name__),
+                        data=SSEDataEventMessage(message=error_message),
                         event=SSEDataEventStatus.ERROR,
                     )
                 )

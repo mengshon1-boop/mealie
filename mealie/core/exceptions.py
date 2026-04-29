@@ -87,3 +87,44 @@ class UserLockedOut(Exception): ...
 
 
 class MissingClaimException(Exception): ...
+
+
+class ScraperError(Exception):
+    """Exception raised when the recipe scraper fails to parse data."""
+
+    def __init__(self, message: str = "Failed to scrape recipe data"):
+        self.message = message
+        super().__init__(self.message)
+
+
+class MissingRequiredFieldError(ScraperError):
+    """Exception raised when a required field is missing from scraped data."""
+
+    def __init__(self, field_name: str, message: str | None = None):
+        self.field_name = field_name
+        self.message = message or f"Missing required field: {field_name}"
+        super().__init__(self.message)
+
+
+class EmptyIngredientsError(ScraperError):
+    """Exception raised when ingredients list is empty."""
+
+    def __init__(self, message: str = "Ingredients list cannot be empty"):
+        self.message = message
+        super().__init__(self.message)
+
+
+class ImageDownloadError(ScraperError):
+    """Exception raised when failing to download recipe image."""
+
+    def __init__(self, message: str = "Failed to download recipe image"):
+        self.message = message
+        super().__init__(self.message)
+
+
+class DuplicateRecipeError(ScraperError):
+    """Exception raised when trying to import a duplicate recipe."""
+
+    def __init__(self, message: str = "Recipe already exists"):
+        self.message = message
+        super().__init__(self.message)
