@@ -1,7 +1,6 @@
 from datetime import timedelta
+from typing import TYPE_CHECKING, Any
 
-import ldap
-from ldap.ldapobject import LDAPObject
 from sqlalchemy.orm.session import Session
 
 from mealie.core import root_logger
@@ -11,6 +10,15 @@ from mealie.db.models.users.users import AuthMethod
 from mealie.repos.all_repositories import get_repositories
 from mealie.schema.user.auth import CredentialsRequest
 from mealie.schema.user.user import PrivateUser
+
+try:
+    import ldap
+    from ldap.ldapobject import LDAPObject
+except ImportError:
+    ldap = None
+
+    class LDAPObject:  # type: ignore[no-redef]
+        pass
 
 
 class LDAPProvider(CredentialsProvider):
